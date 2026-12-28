@@ -4,21 +4,113 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sqlite3
 import sys
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
-from src.ai_engine.command_tracker import CommandTracker
+from src import __version__
+from src.ai_engine.command_tracker import CommandTracker, import_bash_history
 from src.tools.tool_generator import ToolGenerator
 
 DEFAULT_DB_PATH = "~/.peachtree/commands.db"
 DEFAULT_TOOLS_DIR = "~/.peachtree/tools"
+DEFAULT_CONFIG_PATH = "~/.peachtree/config.toml"
+CONFIG_ENV_VAR = "PEACHTREE_CONFIG"
+
+# Config keys -> (expected type, built-in default)
+CONFIG_KEYS: dict[str, tuple[type, object]] = {
+    "db": (str, DEFAULT_DB_PATH),
+    "tools_dir": (str, DEFAULT_TOOLS_DIR),
+    "recent_limit": (int, 10),
+    "predict_limit": (int, 5),
+    "suggest_min_frequency": (int, 3),
+}
+
+
+class ConfigError(ValueError):
+    """Raised when the PeachTree config file cannot be used."""
+
+
+def resolve_config_path(explicit: str | None = None) -> tuple[Path, bool]:
+    """Return (config path, required). Precedence: --config, $PEACHTREE_CONFIG, default path."""
+    if explicit:
+        return Path(explicit).expanduser(), True
+    env_value = os.environ.get(CONFIG_ENV_VAR)
+    if env_value:
+        return Path(env_value).expanduser(), True
+    return Path(DEFAULT_CONFIG_PATH).expanduser(), False
+
+
+def load_config(explicit: str | None = None) -> tuple[dict[str, object], Path | None]:
+    """Load and validate the TOML config. Returns (values, path actually loaded)."""
+    path, required = resolve_config_path(explicit)
+    if not path.exists():
+        if required:
+            raise ConfigError(f"config file not found: {path}")
+        return {}, None
+    if path.is_dir():
+        raise ConfigError(f"config path is a directory, not a file: {path}")
+    try:
+        with path.open("rb") as fh:
+            data = tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"invalid TOML in config {path}: {exc}") from exc
+    except OSError as exc:
+        raise ConfigError(f"cannot read config {path}: {exc}") from exc
+
+    section = data.get("peachtree", data)
+    if not isinstance(section, dict):
+        raise ConfigError(f"[peachtree] in {path} must be a table")
+    if "peachtree" in data:
+        extra_top = sorted(set(data) - {"peachtree"})
+        if extra_top:
+            raise ConfigError(
+                f"unexpected top-level key(s) in {path} beside [peachtree]: {', '.join(extra_top)}"
+            )
+
+    unknown = sorted(set(section) - set(CONFIG_KEYS))
+    if unknown:
+        raise ConfigError(
+            f"unknown config key(s) in {path}: {', '.join(unknown)} "
+            f"(supported: {', '.join(CONFIG_KEYS)})"
+        )
+    values: dict[str, object] = {}
+    for key, value in section.items():
+        expected, _default = CONFIG_KEYS[key]
+        if expected is int:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ConfigError(f"config key '{key}' in {path} must be an integer")
+            minimum = 0 if key in {"recent_limit", "predict_limit"} else 1
+            if value < minimum:
+                raise ConfigError(f"config key '{key}' in {path} must be >= {minimum}")
+        elif not isinstance(value, str) or not value.strip():
+            raise ConfigError(f"config key '{key}' in {path} must be a non-empty string")
+        values[key] = value
+    return values, path
+
+
+def _pick(cli_value, config: dict[str, object], key: str):
+    """CLI flag wins over config file, which wins over the built-in default."""
+    if cli_value is not None:
+        return cli_value
+    if key in config:
+        return config[key]
+    return CONFIG_KEYS[key][1]
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="peachtree",
         description="PeachTree OS CLI — track shell history, predict commands, and generate reusable bash tools.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--config",
+        default=None,
+        help="TOML config file (default: $PEACHTREE_CONFIG or ~/.peachtree/config.toml)",
     )
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
 
@@ -27,35 +119,70 @@ def build_parser() -> argparse.ArgumentParser:
     p_track.add_argument("command", help="Shell command string to record")
     p_track.add_argument("--exit-code", type=int, default=0, help="Command exit status (default: 0)")
     p_track.add_argument("--duration-ms", type=int, default=0, help="Execution time in milliseconds (default: 0)")
-    p_track.add_argument("--db", default=DEFAULT_DB_PATH, help=f"SQLite DB path (default: {DEFAULT_DB_PATH})")
+    p_track.add_argument("--db", default=None, help=f"SQLite DB path (default: {DEFAULT_DB_PATH}, or 'db' in config)")
 
     # recent
     p_recent = subparsers.add_parser("recent", help="Show most recently logged commands")
-    p_recent.add_argument("--limit", type=int, default=10, help="Maximum commands to display (default: 10)")
+    p_recent.add_argument(
+        "--limit", type=int, default=None, help="Maximum commands to display (default: 10, or 'recent_limit' in config)"
+    )
     p_recent.add_argument("--json", dest="as_json", action="store_true", help="Output JSON")
-    p_recent.add_argument("--db", default=DEFAULT_DB_PATH, help=f"SQLite DB path (default: {DEFAULT_DB_PATH})")
+    p_recent.add_argument("--db", default=None, help=f"SQLite DB path (default: {DEFAULT_DB_PATH}, or 'db' in config)")
 
     # predict
     p_predict = subparsers.add_parser("predict", help="Predict likely next commands matching a prefix")
     p_predict.add_argument("prefix", nargs="?", default="", help="Optional command prefix to match")
-    p_predict.add_argument("--limit", type=int, default=5, help="Maximum predictions to display (default: 5)")
+    p_predict.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum predictions to display (default: 5, or 'predict_limit' in config)",
+    )
     p_predict.add_argument("--json", dest="as_json", action="store_true", help="Output JSON")
-    p_predict.add_argument("--db", default=DEFAULT_DB_PATH, help=f"SQLite DB path (default: {DEFAULT_DB_PATH})")
+    p_predict.add_argument("--db", default=None, help=f"SQLite DB path (default: {DEFAULT_DB_PATH}, or 'db' in config)")
 
     # suggest
     p_suggest = subparsers.add_parser("suggest", help="Suggest reusable shell tools from recurring patterns")
-    p_suggest.add_argument("--min-frequency", type=int, default=3, help="Minimum pattern count (default: 3)")
+    p_suggest.add_argument(
+        "--min-frequency",
+        type=int,
+        default=None,
+        help="Minimum pattern count (default: 3, or 'suggest_min_frequency' in config)",
+    )
     p_suggest.add_argument("--json", dest="as_json", action="store_true", help="Output JSON")
-    p_suggest.add_argument("--db", default=DEFAULT_DB_PATH, help=f"SQLite DB path (default: {DEFAULT_DB_PATH})")
+    p_suggest.add_argument("--db", default=None, help=f"SQLite DB path (default: {DEFAULT_DB_PATH}, or 'db' in config)")
 
     # generate
     p_gen = subparsers.add_parser("generate", help="Generate a reusable bash tool from a command pattern")
     p_gen.add_argument("pattern", help="Command pattern to wrap in a bash tool")
     p_gen.add_argument("--frequency", type=int, default=5, help="Recorded usage frequency metadata (default: 5)")
-    p_gen.add_argument("--output-dir", default=DEFAULT_TOOLS_DIR, help=f"Output directory (default: {DEFAULT_TOOLS_DIR})")
+    p_gen.add_argument(
+        "--output-dir",
+        default=None,
+        help=f"Output directory (default: {DEFAULT_TOOLS_DIR}, or 'tools_dir' in config)",
+    )
     p_gen.add_argument("--dry-run", action="store_true", help="Preview generated script without writing files")
+    p_gen.add_argument("--force", action="store_true", help="Overwrite an existing tool or installer script")
     p_gen.add_argument("--installer", action="store_true", help="Also generate install_tools.sh beside output-dir")
     p_gen.add_argument("--json", dest="as_json", action="store_true", help="Output JSON")
+
+    # stats
+    p_stats = subparsers.add_parser("stats", help="Show summary statistics for recorded commands")
+    p_stats.add_argument("--json", dest="as_json", action="store_true", help="Output JSON")
+    p_stats.add_argument("--db", default=None, help=f"SQLite DB path (default: {DEFAULT_DB_PATH}, or 'db' in config)")
+
+    # import
+    p_import = subparsers.add_parser("import", help="Import commands from a bash history file")
+    p_import.add_argument("--history", default=None, help="Bash history file (default: ~/.bash_history)")
+    p_import.add_argument("--limit", type=int, default=100, help="Import at most the last N lines (default: 100)")
+    p_import.add_argument("--json", dest="as_json", action="store_true", help="Output JSON")
+    p_import.add_argument("--db", default=None, help=f"SQLite DB path (default: {DEFAULT_DB_PATH}, or 'db' in config)")
+
+    # config
+    p_config = subparsers.add_parser(
+        "config", help="Show the effective configuration and where each value comes from"
+    )
+    p_config.add_argument("--json", dest="as_json", action="store_true", help="Output JSON")
 
     return parser
 
@@ -78,6 +205,7 @@ def _cmd_track(args: argparse.Namespace) -> int:
 
 
 def _cmd_recent(args: argparse.Namespace) -> int:
+    args.limit = _pick(args.limit, args.config_values, "recent_limit")
     if args.limit < 0:
         print("Error: --limit must be >= 0", file=sys.stderr)
         return 2
@@ -94,6 +222,7 @@ def _cmd_recent(args: argparse.Namespace) -> int:
 
 
 def _cmd_predict(args: argparse.Namespace) -> int:
+    args.limit = _pick(args.limit, args.config_values, "predict_limit")
     if args.limit < 0:
         print("Error: --limit must be >= 0", file=sys.stderr)
         return 2
@@ -110,6 +239,7 @@ def _cmd_predict(args: argparse.Namespace) -> int:
 
 
 def _cmd_suggest(args: argparse.Namespace) -> int:
+    args.min_frequency = _pick(args.min_frequency, args.config_values, "suggest_min_frequency")
     if args.min_frequency < 1:
         print("Error: --min-frequency must be >= 1", file=sys.stderr)
         return 2
@@ -140,6 +270,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     if args.frequency < 1:
         print("Error: --frequency must be >= 1", file=sys.stderr)
         return 2
+    args.output_dir = _pick(args.output_dir, args.config_values, "tools_dir")
     generator = ToolGenerator(output_dir=args.output_dir, create_dir=not args.dry_run)
     try:
         tool_name, code = generator.generate_tool(args.pattern, args.frequency)
@@ -150,6 +281,19 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     target_path = Path(generator.output_dir) / f"{tool_name}.sh"
     installer_path = Path(generator.output_dir).parent / "install_tools.sh"
     installer_code = generator.generate_installer([tool_name]) if args.installer else None
+
+    if not args.dry_run and not args.force:
+        candidates = [target_path]
+        if installer_code is not None:
+            candidates.append(installer_path)
+        existing = [pth for pth in candidates if pth.exists()]
+        if existing:
+            joined = ", ".join(str(pth) for pth in existing)
+            print(
+                f"Error: refusing to overwrite existing file(s): {joined} (use --force to overwrite)",
+                file=sys.stderr,
+            )
+            return 2
 
     if args.dry_run:
         if args.as_json:
@@ -195,17 +339,99 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_stats(args: argparse.Namespace) -> int:
+    with CommandTracker(args.db) as tracker:
+        stats = tracker.get_command_stats()
+        top = tracker.get_frequent_patterns(min_frequency=1)[:5]
+    payload = {**stats, "top_patterns": [{"pattern": ptn, "frequency": freq} for ptn, freq in top]}
+    if args.as_json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"Total commands:    {stats['total_commands']}")
+        print(f"Unique commands:   {stats['unique_commands']}")
+        print(f"Frequent patterns: {stats['frequent_patterns']}")
+        if top:
+            print("Top patterns:")
+            for ptn, freq in top:
+                print(f"  [{freq:3d}x] {ptn}")
+    return 0
+
+
+def _cmd_import(args: argparse.Namespace) -> int:
+    if args.limit < 0:
+        print("Error: --limit must be >= 0", file=sys.stderr)
+        return 2
+    history_path = Path(args.history).expanduser() if args.history else Path.home() / ".bash_history"
+    if not history_path.is_file():
+        print(f"Error: bash history file not found: {history_path}", file=sys.stderr)
+        return 2
+    with CommandTracker(args.db) as tracker:
+        imported = import_bash_history(tracker, limit=args.limit, history_file=history_path)
+    if args.as_json:
+        print(json.dumps({"history": str(history_path), "imported": imported}, indent=2))
+    else:
+        print(f"Imported {imported} command(s) from {history_path}")
+    return 0
+
+
+def _cmd_config(args: argparse.Namespace) -> int:
+    config = args.config_values
+    loaded = args.config_loaded
+    effective: dict[str, object] = {}
+    sources: dict[str, str] = {}
+    for key in CONFIG_KEYS:
+        if key in config:
+            effective[key] = config[key]
+            sources[key] = str(loaded)
+        else:
+            effective[key] = CONFIG_KEYS[key][1]
+            sources[key] = "default"
+    if args.as_json:
+        print(
+            json.dumps(
+                {"config_file": str(loaded) if loaded else None, "values": effective, "sources": sources},
+                indent=2,
+            )
+        )
+    else:
+        print(f"Config file: {loaded if loaded else '(none loaded)'}")
+        for key in CONFIG_KEYS:
+            print(f"  {key} = {effective[key]!r}  ({sources[key]})")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    try:
+        config_values, loaded = load_config(args.config)
+    except ConfigError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    args.config_values = config_values
+    args.config_loaded = loaded
+    if hasattr(args, "db"):
+        args.db = _pick(args.db, config_values, "db")
+
     dispatch = {
         "track": _cmd_track,
         "recent": _cmd_recent,
         "predict": _cmd_predict,
         "suggest": _cmd_suggest,
         "generate": _cmd_generate,
+        "stats": _cmd_stats,
+        "import": _cmd_import,
+        "config": _cmd_config,
     }
-    return dispatch[args.subcommand](args)
+    try:
+        return dispatch[args.subcommand](args)
+    except sqlite3.DatabaseError as exc:
+        print(f"Error: cannot use database {getattr(args, 'db', '')}: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        target = exc.filename or getattr(args, "db", "")
+        print(f"Error: {exc.strerror or exc}: {target}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

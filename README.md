@@ -9,7 +9,8 @@ An autonomous, self-evolving OS prototype that tracks command history, learns re
 ## 📂 Project Structure
 
 - `pyproject.toml` - Package metadata and `peachtree` console script entrypoint
-- `src/peachtree_cli.py` - Unified `peachtree` CLI (`track`, `recent`, `predict`, `suggest`, `generate`)
+- `src/peachtree_cli.py` - Unified `peachtree` CLI (`track`, `recent`, `predict`, `suggest`, `generate`, `stats`, `import`, `config`)
+- `CHANGELOG.md` - Release notes and unreleased changes
 - `src/ai_engine/command_tracker.py` - SQLite-backed command history tracker, pattern normalizer, and next-command predictor
 - `src/tools/tool_generator.py` - Shell tool & installer generator from recurring command patterns
 - `tests/` - Unit and CLI integration test suite (including `bash -n` validation of generated scripts)
@@ -47,6 +48,41 @@ peachtree generate "docker ps -a | grep Up" --frequency 5 --dry-run
 # Write an executable bash tool and install_tools.sh installer
 peachtree generate "docker ps -a | grep Up" --frequency 5 --output-dir ~/.peachtree/tools --installer
 ```
+
+Other commands:
+
+```bash
+# Show the CLI version (matches the v0.3.0 release)
+peachtree --version
+
+# Summary statistics for recorded commands
+peachtree stats
+peachtree stats --json
+
+# Import commands from bash history (default ~/.bash_history)
+peachtree import --history ~/.bash_history --limit 100
+
+# generate refuses to overwrite an existing tool unless --force is given
+peachtree generate "git status" --force
+
+# Show the effective configuration and where each value comes from
+peachtree config
+```
+
+### Configuration file
+
+PeachTree reads an optional TOML config from `--config PATH`, then `$PEACHTREE_CONFIG`, then `~/.peachtree/config.toml`. Command-line flags override config values, and config values override the built-in defaults.
+
+```toml
+[peachtree]
+db = "~/.peachtree/commands.db"
+tools_dir = "~/.peachtree/tools"
+recent_limit = 10
+predict_limit = 5
+suggest_min_frequency = 3
+```
+
+Unknown keys, wrong value types, invalid TOML, or a missing file given with `--config`/`$PEACHTREE_CONFIG` make the command exit with status 2 and an error message.
 
 You can also run the interactive demo or individual modules directly:
 
