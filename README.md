@@ -1,36 +1,42 @@
 # 🌳 PeachTree OS
 
+[![CI](https://github.com/GulfOfAmerica/PeachTree-standalone/actions/workflows/ci.yml/badge.svg)](https://github.com/GulfOfAmerica/PeachTree-standalone/actions/workflows/ci.yml)
+
 **The World's First AI-Native Operating System**
 
-An autonomous, self-evolving OS powered by a self-replicating AI inference tree that predicts user intent, generates custom tools, and defends against threats in real-time.
-
-## 🎯 Project Status: Planning Phase
-
-- [x] Vision document created
-- [ ] Technical architecture designed
-- [ ] Pitch deck prepared
-- [ ] MVP prototype started
+An autonomous, self-evolving OS prototype that tracks command history, learns recurring shell workflows, and generates reusable shell tools.
 
 ## 📂 Project Structure
 
-- `VISION.md` - Complete project vision and goals
-- `ARCHITECTURE.md` - Technical design (coming soon)
-- `PITCH_DECK.md` - Investor/partner presentation (coming soon)
-- `src/` - Source code (coming soon)
-- `docs/` - Documentation
+- `src/ai_engine/command_tracker.py` - SQLite-backed command history tracker, pattern normalizer, and next-command predictor
+- `src/tools/tool_generator.py` - Shell tool & installer generator from recurring command patterns
+- `tests/` - Unit test suite covering tracking, SQLite LIKE escaping, bash history import, and generated-script validation
+- `demo.sh` - Interactive end-to-end demo script
+- `VISION.md` / `GETTING_STARTED.md` - Architecture vision and onboarding notes
+- `docs/` - Launch and technical documentation
 
 ## 🚀 Quick Start
 
-This is currently in the **planning phase**. Next steps:
+```bash
+# Run the interactive demo
+bash demo.sh
 
-1. Review `VISION.md`
-2. Build AI inference engine prototype
-3. Create predictive shell demo
-4. Generate pitch materials
+# Run individual modules directly
+python3 src/ai_engine/command_tracker.py
+python3 src/tools/tool_generator.py
+```
+
+## 🧪 Running Tests & Lint
+
+```bash
+python3 -m pip install pytest ruff
+ruff check src tests
+pytest -q
+```
 
 ## 📧 Contact
 
-**Johnny Watters** (0ai-Cyberviser)  
+**Johnny Watters** (0ai-Cyberviser)
 https://cyberviserai.com
 
 ---

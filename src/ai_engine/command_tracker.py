@@ -4,25 +4,39 @@ PeachTree OS - Command History Tracker
 Monitors bash history and learns patterns.
 """
 
-import json
-import os
+from __future__ import annotations
+
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from collections import Counter, defaultdict
-from typing import List, Dict, Tuple
+from typing import Self
+
+
+def _escape_like(value: str) -> str:
+    """Escape SQLite LIKE wildcard characters."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class CommandTracker:
     """Tracks command history and detects patterns."""
-    
-    def __init__(self, db_path: str = "~/.peachtree/commands.db"):
+
+    def __init__(self, db_path: str | Path = "~/.peachtree/commands.db"):
         self.db_path = Path(db_path).expanduser()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.db_path))
         self._init_db()
-    
-    def _init_db(self):
+
+    def close(self) -> None:
+        """Close the underlying SQLite connection."""
+        self.conn.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def _init_db(self) -> None:
         """Initialize database schema."""
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS commands (
@@ -33,7 +47,7 @@ class CommandTracker:
                 duration_ms INTEGER
             )
         """)
-        
+
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS patterns (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,161 +58,161 @@ class CommandTracker:
             )
         """)
         self.conn.commit()
-    
-    def log_command(self, command: str, exit_code: int = 0, duration_ms: int = 0):
-        """Log a command to the database."""
+
+    def log_command(self, command: str, exit_code: int = 0, duration_ms: int = 0) -> bool:
+        """Log a non-empty command to the database. Returns True if logged."""
+        cleaned = (command or "").strip()
+        if not cleaned:
+            return False
+
         timestamp = datetime.now().isoformat()
         self.conn.execute(
             "INSERT INTO commands (command, timestamp, exit_code, duration_ms) VALUES (?, ?, ?, ?)",
-            (command, timestamp, exit_code, duration_ms)
+            (cleaned, timestamp, exit_code, duration_ms),
         )
         self.conn.commit()
-        
+
         # Update pattern frequency
-        self._update_pattern(command)
-    
-    def _update_pattern(self, command: str):
+        self._update_pattern(cleaned)
+        return True
+
+    def _update_pattern(self, command: str) -> None:
         """Update pattern frequency."""
-        # Normalize command (remove arguments that change)
         normalized = self._normalize_command(command)
-        
+        now = datetime.now().isoformat()
+
         cursor = self.conn.execute(
             "SELECT frequency FROM patterns WHERE pattern = ?",
-            (normalized,)
+            (normalized,),
         )
         row = cursor.fetchone()
-        
+
         if row:
-            # Increment frequency
             self.conn.execute(
                 "UPDATE patterns SET frequency = frequency + 1, last_seen = ? WHERE pattern = ?",
-                (datetime.now().isoformat(), normalized)
+                (now, normalized),
             )
         else:
-            # Insert new pattern
             self.conn.execute(
                 "INSERT INTO patterns (pattern, last_seen) VALUES (?, ?)",
-                (normalized, datetime.now().isoformat())
+                (normalized, now),
             )
         self.conn.commit()
-    
+
     def _normalize_command(self, command: str) -> str:
-        """Normalize command by removing variable parts."""
-        # Simple normalization: keep command structure
+        """Normalize command by keeping command structure, operators, and flags."""
         parts = command.split()
         if not parts:
             return command
-        
-        # Keep first command and any pipes/operators
+
         normalized_parts = [parts[0]]
         for part in parts[1:]:
-            if part in ['|', '&&', '||', '>', '>>', '<', ';']:
+            if part in {"|", "&&", "||", ">", ">>", "<", ";"} or part.startswith("-"):
                 normalized_parts.append(part)
-            elif part.startswith('-'):
-                normalized_parts.append(part)  # Keep flags
-        
-        return ' '.join(normalized_parts)
-    
-    def get_frequent_patterns(self, min_frequency: int = 3) -> List[Tuple[str, int]]:
+
+        return " ".join(normalized_parts)
+
+    def get_frequent_patterns(self, min_frequency: int = 3) -> list[tuple[str, int]]:
         """Get command patterns that occur frequently."""
         cursor = self.conn.execute(
-            "SELECT pattern, frequency FROM patterns WHERE frequency >= ? ORDER BY frequency DESC",
-            (min_frequency,)
+            "SELECT pattern, frequency FROM patterns WHERE frequency >= ? ORDER BY frequency DESC, pattern ASC",
+            (min_frequency,),
         )
         return cursor.fetchall()
-    
-    def get_recent_commands(self, limit: int = 10) -> List[str]:
-        """Get recent commands."""
+
+    def get_recent_commands(self, limit: int = 10) -> list[str]:
+        """Get most recent commands in reverse chronological order."""
+        if limit <= 0:
+            return []
         cursor = self.conn.execute(
-            "SELECT command FROM commands ORDER BY timestamp DESC LIMIT ?",
-            (limit,)
+            "SELECT command FROM commands ORDER BY id DESC LIMIT ?",
+            (limit,),
         )
         return [row[0] for row in cursor.fetchall()]
-    
-    def predict_next_command(self, partial: str = "") -> List[str]:
+
+    def predict_next_command(self, partial: str = "") -> list[str]:
         """Predict next command based on history."""
         if not partial:
-            # Return most frequent commands
             cursor = self.conn.execute(
-                "SELECT command FROM commands GROUP BY command ORDER BY COUNT(*) DESC LIMIT 5"
+                "SELECT command FROM commands GROUP BY command ORDER BY COUNT(*) DESC, MAX(id) DESC LIMIT 5"
             )
             return [row[0] for row in cursor.fetchall()]
-        
-        # Return commands that start with partial
+
+        escaped = _escape_like(partial)
         cursor = self.conn.execute(
-            "SELECT command FROM commands WHERE command LIKE ? GROUP BY command ORDER BY COUNT(*) DESC LIMIT 5",
-            (f"{partial}%",)
+            "SELECT command FROM commands WHERE command LIKE ? ESCAPE '\\' "
+            "GROUP BY command ORDER BY COUNT(*) DESC, MAX(id) DESC LIMIT 5",
+            (f"{escaped}%",),
         )
         return [row[0] for row in cursor.fetchall()]
-    
-    def get_command_stats(self) -> Dict:
+
+    def get_command_stats(self) -> dict[str, int]:
         """Get overall command statistics."""
         cursor = self.conn.execute("SELECT COUNT(*) FROM commands")
         total = cursor.fetchone()[0]
-        
+
         cursor = self.conn.execute("SELECT COUNT(DISTINCT command) FROM commands")
         unique = cursor.fetchone()[0]
-        
+
         cursor = self.conn.execute("SELECT COUNT(*) FROM patterns WHERE frequency >= 3")
         patterns = cursor.fetchone()[0]
-        
+
         return {
             "total_commands": total,
             "unique_commands": unique,
-            "frequent_patterns": patterns
+            "frequent_patterns": patterns,
         }
 
 
-def import_bash_history(tracker: CommandTracker, limit: int = 100):
-    """Import commands from bash history."""
-    history_file = Path.home() / ".bash_history"
-    
-    if not history_file.exists():
-        print(f"⚠️  Bash history not found at {history_file}")
+def import_bash_history(
+    tracker: CommandTracker,
+    limit: int = 100,
+    history_file: Path | str | None = None,
+) -> int:
+    """Import commands from a bash history file."""
+    if limit <= 0:
         return 0
-    
-    with open(history_file, 'r', errors='ignore') as f:
+
+    path = Path(history_file).expanduser() if history_file is not None else Path.home() / ".bash_history"
+
+    if not path.exists():
+        print(f"⚠️  Bash history not found at {path}")
+        return 0
+
+    with open(path, encoding="utf-8", errors="ignore") as f:
         lines = f.readlines()
-    
-    # Take last N commands
+
     recent_commands = lines[-limit:] if len(lines) > limit else lines
-    
+
     imported = 0
     for cmd in recent_commands:
         cmd = cmd.strip()
-        if cmd and not cmd.startswith('#'):
-            tracker.log_command(cmd)
+        if cmd and not cmd.startswith("#") and tracker.log_command(cmd):
             imported += 1
-    
+
     return imported
 
 
 if __name__ == "__main__":
-    # Demo usage
-    tracker = CommandTracker()
-    
-    # Import bash history
-    print("🌳 PeachTree OS - Command Tracker")
-    print("=" * 50)
-    
-    imported = import_bash_history(tracker, limit=100)
-    print(f"✅ Imported {imported} commands from bash history")
-    
-    # Show stats
-    stats = tracker.get_command_stats()
-    print(f"\n📊 Statistics:")
-    print(f"   Total commands: {stats['total_commands']}")
-    print(f"   Unique commands: {stats['unique_commands']}")
-    print(f"   Frequent patterns: {stats['frequent_patterns']}")
-    
-    # Show frequent patterns
-    print(f"\n🔥 Most Frequent Patterns:")
-    patterns = tracker.get_frequent_patterns(min_frequency=3)
-    for pattern, freq in patterns[:10]:
-        print(f"   [{freq:3d}x] {pattern}")
-    
-    # Show predictions
-    print(f"\n🔮 Command Predictions:")
-    predictions = tracker.predict_next_command()
-    for i, pred in enumerate(predictions, 1):
-        print(f"   {i}. {pred}")
+    with CommandTracker() as tracker:
+        print("🌳 PeachTree OS - Command Tracker")
+        print("=" * 50)
+
+        imported = import_bash_history(tracker, limit=100)
+        print(f"✅ Imported {imported} commands from bash history")
+
+        stats = tracker.get_command_stats()
+        print("\n📊 Statistics:")
+        print(f"   Total commands: {stats['total_commands']}")
+        print(f"   Unique commands: {stats['unique_commands']}")
+        print(f"   Frequent patterns: {stats['frequent_patterns']}")
+
+        print("\n🔥 Most Frequent Patterns:")
+        patterns = tracker.get_frequent_patterns(min_frequency=3)
+        for pattern, freq in patterns[:10]:
+            print(f"   [{freq:3d}x] {pattern}")
+
+        print("\n🔮 Command Predictions:")
+        predictions = tracker.predict_next_command()
+        for i, pred in enumerate(predictions, 1):
+            print(f"   {i}. {pred}")
