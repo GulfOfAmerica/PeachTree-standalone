@@ -4,8 +4,10 @@ All notable changes to PeachTree-standalone are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 ### Added
-- `peachtree --version` prints `peachtree 0.3.0`, matching the v0.3.0 release. The package version in `pyproject.toml` is aligned from 0.2.0 to 0.3.0, and `src.__version__` is the single source used by the CLI.
+- `peachtree --version` prints `peachtree 0.4.0`, matching the v0.4.0 release. The package version in `pyproject.toml` and `src.__version__` are updated to 0.4.0, and `src.__version__` is the single source used by the CLI.
 - `peachtree stats [--json]` shows total commands, unique commands, frequent patterns, and the top 5 patterns.
 - `peachtree import [--history FILE] [--limit N] [--json]` imports commands from a bash history file (default `~/.bash_history`) through the existing `import_bash_history` helper.
 - Optional TOML config file (`--config PATH`, `$PEACHTREE_CONFIG`, or `~/.peachtree/config.toml`) with `db`, `tools_dir`, `recent_limit`, `predict_limit`, and `suggest_min_frequency`. CLI flags override the config, which overrides built-in defaults. Keys may be top-level or under a `[peachtree]` table.
