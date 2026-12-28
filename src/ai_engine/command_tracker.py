@@ -130,19 +130,22 @@ class CommandTracker:
         )
         return [row[0] for row in cursor.fetchall()]
 
-    def predict_next_command(self, partial: str = "") -> list[str]:
+    def predict_next_command(self, partial: str = "", limit: int = 5) -> list[str]:
         """Predict next command based on history."""
+        if limit <= 0:
+            return []
         if not partial:
             cursor = self.conn.execute(
-                "SELECT command FROM commands GROUP BY command ORDER BY COUNT(*) DESC, MAX(id) DESC LIMIT 5"
+                "SELECT command FROM commands GROUP BY command ORDER BY COUNT(*) DESC, MAX(id) DESC LIMIT ?",
+                (limit,),
             )
             return [row[0] for row in cursor.fetchall()]
 
         escaped = _escape_like(partial)
         cursor = self.conn.execute(
             "SELECT command FROM commands WHERE command LIKE ? ESCAPE '\\' "
-            "GROUP BY command ORDER BY COUNT(*) DESC, MAX(id) DESC LIMIT 5",
-            (f"{escaped}%",),
+            "GROUP BY command ORDER BY COUNT(*) DESC, MAX(id) DESC LIMIT ?",
+            (f"{escaped}%", limit),
         )
         return [row[0] for row in cursor.fetchall()]
 

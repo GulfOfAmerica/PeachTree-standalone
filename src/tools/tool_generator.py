@@ -26,9 +26,10 @@ def validate_tool_name(tool_name: str) -> str:
 class ToolGenerator:
     """Generates shell tools from command patterns."""
 
-    def __init__(self, output_dir: str | Path = "~/.peachtree/tools"):
+    def __init__(self, output_dir: str | Path = "~/.peachtree/tools", create_dir: bool = True):
         self.output_dir = Path(output_dir).expanduser()
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        if create_dir:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
 
     def should_generate_tool(self, pattern: str, frequency: int) -> bool:
         """Determine if a pattern warrants tool generation."""
@@ -117,6 +118,7 @@ set -euo pipefail
     def save_tool(self, tool_name: str, code: str) -> Path:
         """Save generated tool to output_dir after validating its filename."""
         safe_name = validate_tool_name(tool_name)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
         tool_path = (self.output_dir / f"{safe_name}.sh").resolve()
         root = self.output_dir.resolve()
         if tool_path.parent != root:

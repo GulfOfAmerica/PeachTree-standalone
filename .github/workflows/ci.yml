@@ -18,19 +18,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install test and lint tools
-        run: python -m pip install --upgrade pip pytest ruff
+      - name: Install package, test, and lint tools
+        run: |
+          python -m pip install --upgrade pip setuptools pytest ruff
+          python -m pip install --no-build-isolation -e .
       - name: Lint with Ruff
         run: ruff check src tests
       - name: Compile Python modules
-        run: python -m py_compile src/ai_engine/command_tracker.py src/tools/tool_generator.py
+        run: python -m py_compile src/ai_engine/command_tracker.py src/tools/tool_generator.py src/peachtree_cli.py
       - name: Validate demo script syntax
         run: bash -n demo.sh
       - name: Run unit tests
-        run: PYTHONPATH=. pytest -q
-      - name: Smoke test CLI modules
+        run: pytest -v
+      - name: Smoke test peachtree CLI and legacy modules
         run: |
           TMP_HOME=$(mktemp -d)
+          HOME="$TMP_HOME" peachtree --help
+          HOME="$TMP_HOME" peachtree track "git status"
+          HOME="$TMP_HOME" peachtree recent --json
+          HOME="$TMP_HOME" peachtree predict git --limit 3
+          HOME="$TMP_HOME" peachtree generate "docker ps -a | grep Up" --dry-run
           HOME="$TMP_HOME" python src/ai_engine/command_tracker.py
           HOME="$TMP_HOME" python src/tools/tool_generator.py
           rm -rf "$TMP_HOME"
