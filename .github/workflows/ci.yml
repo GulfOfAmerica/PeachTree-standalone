@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Python modules
+        run: python -m py_compile src/ai_engine/command_tracker.py src/tools/tool_generator.py
+      - name: Validate demo script syntax
+        run: bash -n demo.sh
+      - name: Smoke test CLI modules
+        run: |
+          TMP_HOME=$(mktemp -d)
+          HOME="$TMP_HOME" python src/ai_engine/command_tracker.py
+          HOME="$TMP_HOME" python src/tools/tool_generator.py
+          rm -rf "$TMP_HOME"
