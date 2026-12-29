@@ -4,6 +4,21 @@ All notable changes to PeachTree-standalone are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `peachtree import --skip-duplicates` skips history commands that are already recorded in the database, and repeats within the same import. With `--json` the output adds `"skip_duplicates": true`. Without the flag, import behaves as before.
+- Tests for BOM handling, zsh extended history, duplicate skipping, directory history paths, and non-UTF-8 config files.
+- CI now runs on Python 3.11, 3.12, and 3.13 and caches pip downloads.
+
+### Fixed
+- `peachtree import` strips a leading UTF-8 byte-order mark from the history file, so it no longer becomes part of the first imported command.
+- Config files that start with a UTF-8 byte-order mark now load instead of failing with "Invalid statement (at line 1, column 1)".
+- A config file that is not valid UTF-8 exits 2 with `Error: config <path> is not valid UTF-8` instead of printing a traceback.
+- `peachtree import --history DIR` now says the path is a directory instead of "not found".
+
+### Behavior changes
+- `peachtree import` recognizes zsh extended history lines (`: <start time>:<elapsed seconds>;<command>`) and imports only the command. Previously the whole line, including the `: 1700000000:0;` prefix, was stored as the command.
+
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

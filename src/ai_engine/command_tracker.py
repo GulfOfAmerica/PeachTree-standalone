@@ -6,6 +6,7 @@ Monitors bash history and learns patterns.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -120,6 +121,17 @@ class CommandTracker:
         )
         return cursor.fetchall()
 
+    def has_command(self, command: str) -> bool:
+        """Return True if the exact (stripped) command is already recorded."""
+        cleaned = (command or "").strip()
+        if not cleaned:
+            return False
+        row = self.conn.execute(
+            "SELECT 1 FROM commands WHERE command = ? LIMIT 1",
+            (cleaned,),
+        ).fetchone()
+        return row is not None
+
     def get_recent_commands(self, limit: int = 10) -> list[str]:
         """Get most recent commands in reverse chronological order."""
         if limit <= 0:
@@ -167,12 +179,29 @@ class CommandTracker:
         }
 
 
+_ZSH_EXTENDED_RE = re.compile(r"^: \d+:\d+;(.*)$")
+
+
+def strip_zsh_history_prefix(line: str) -> str:
+    """Return the command from a zsh EXTENDED_HISTORY line (': <start>:<elapsed>;<command>').
+
+    Lines that do not use that format are returned unchanged.
+    """
+    match = _ZSH_EXTENDED_RE.match(line)
+    return match.group(1).strip() if match else line
+
+
 def import_bash_history(
     tracker: CommandTracker,
     limit: int = 100,
     history_file: Path | str | None = None,
+    skip_duplicates: bool = False,
 ) -> int:
-    """Import commands from a bash history file."""
+    """Import commands from a bash history file.
+
+    With skip_duplicates=True, a command already stored in the database (or already
+    imported earlier in this run) is not logged again.
+    """
     if limit <= 0:
         return 0
 
@@ -182,16 +211,23 @@ def import_bash_history(
         print(f"⚠️  Bash history not found at {path}")
         return 0
 
-    with open(path, encoding="utf-8", errors="ignore") as f:
+    # utf-8-sig drops a leading byte-order mark so it does not become part of the first command.
+    with open(path, encoding="utf-8-sig", errors="ignore") as f:
         lines = f.readlines()
 
     recent_commands = lines[-limit:] if len(lines) > limit else lines
 
     imported = 0
+    seen: set[str] = set()
     for cmd in recent_commands:
-        cmd = cmd.strip()
-        if cmd and not cmd.startswith("#") and tracker.log_command(cmd):
+        cmd = strip_zsh_history_prefix(cmd.strip())
+        if not cmd or cmd.startswith("#"):
+            continue
+        if skip_duplicates and (cmd in seen or tracker.has_command(cmd)):
+            continue
+        if tracker.log_command(cmd):
             imported += 1
+            seen.add(cmd)
 
     return imported
 

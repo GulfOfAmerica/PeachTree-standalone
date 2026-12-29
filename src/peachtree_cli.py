@@ -54,10 +54,12 @@ def load_config(explicit: str | None = None) -> tuple[dict[str, object], Path | 
     if path.is_dir():
         raise ConfigError(f"config path is a directory, not a file: {path}")
     try:
-        with path.open("rb") as fh:
-            data = tomllib.load(fh)
+        # utf-8-sig drops a leading byte-order mark, which tomllib would otherwise reject.
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"invalid TOML in config {path}: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"config {path} is not valid UTF-8: {exc}") from exc
     except OSError as exc:
         raise ConfigError(f"cannot read config {path}: {exc}") from exc
 
@@ -175,6 +177,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_import = subparsers.add_parser("import", help="Import commands from a bash history file")
     p_import.add_argument("--history", default=None, help="Bash history file (default: ~/.bash_history)")
     p_import.add_argument("--limit", type=int, default=100, help="Import at most the last N lines (default: 100)")
+    p_import.add_argument(
+        "--skip-duplicates",
+        action="store_true",
+        help="Do not import commands that are already recorded in the database",
+    )
     p_import.add_argument("--json", dest="as_json", action="store_true", help="Output JSON")
     p_import.add_argument("--db", default=None, help=f"SQLite DB path (default: {DEFAULT_DB_PATH}, or 'db' in config)")
 
@@ -362,13 +369,24 @@ def _cmd_import(args: argparse.Namespace) -> int:
         print("Error: --limit must be >= 0", file=sys.stderr)
         return 2
     history_path = Path(args.history).expanduser() if args.history else Path.home() / ".bash_history"
+    if history_path.is_dir():
+        print(f"Error: bash history path is a directory, not a file: {history_path}", file=sys.stderr)
+        return 2
     if not history_path.is_file():
         print(f"Error: bash history file not found: {history_path}", file=sys.stderr)
         return 2
     with CommandTracker(args.db) as tracker:
-        imported = import_bash_history(tracker, limit=args.limit, history_file=history_path)
+        imported = import_bash_history(
+            tracker,
+            limit=args.limit,
+            history_file=history_path,
+            skip_duplicates=args.skip_duplicates,
+        )
     if args.as_json:
-        print(json.dumps({"history": str(history_path), "imported": imported}, indent=2))
+        payload: dict[str, object] = {"history": str(history_path), "imported": imported}
+        if args.skip_duplicates:
+            payload["skip_duplicates"] = True
+        print(json.dumps(payload, indent=2))
     else:
         print(f"Imported {imported} command(s) from {history_path}")
     return 0

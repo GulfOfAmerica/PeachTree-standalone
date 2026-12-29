@@ -61,6 +61,7 @@ peachtree stats --json
 
 # Import commands from bash history (default ~/.bash_history)
 peachtree import --history ~/.bash_history --limit 100
+peachtree import --history ~/.bash_history --skip-duplicates
 
 # generate refuses to overwrite an existing tool unless --force is given
 peachtree generate "git status" --force
@@ -83,6 +84,20 @@ suggest_min_frequency = 3
 ```
 
 Unknown keys, wrong value types, invalid TOML, or a missing file given with `--config`/`$PEACHTREE_CONFIG` make the command exit with status 2 and an error message.
+
+### Round 4 additions
+
+- `peachtree import` reads zsh extended history (`: <start>:<elapsed>;<command>`) and drops a leading UTF-8 byte-order mark, so only the command itself is recorded.
+- `peachtree import --skip-duplicates` avoids recording commands that are already in the database, which keeps repeated imports from inflating counts.
+- Config files saved with a UTF-8 byte-order mark load normally, and a config file that is not valid UTF-8 exits 2 with an `Error:` message.
+
+```bash
+printf ': 1700000000:0;echo hi\n' > /tmp/zsh_history
+peachtree import --history /tmp/zsh_history --skip-duplicates
+# Imported 1 command(s) from /tmp/zsh_history
+peachtree recent --limit 1
+# 1. echo hi
+```
 
 You can also run the interactive demo or individual modules directly:
 
