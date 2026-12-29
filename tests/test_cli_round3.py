@@ -34,9 +34,9 @@ def test_version_flag_matches_release(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert capsys.readouterr().out.strip() == "peachtree 0.4.0"
-    assert __version__ == "0.4.0"
-    assert 'version = "0.4.0"' in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert capsys.readouterr().out.strip() == "peachtree 0.5.0"
+    assert __version__ == "0.5.0"
+    assert 'version = "0.5.0"' in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
 
 def test_version_flag_via_module_entrypoint():
@@ -48,7 +48,7 @@ def test_version_flag_via_module_entrypoint():
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "peachtree 0.4.0"
+    assert proc.stdout.strip() == "peachtree 0.5.0"
 
 
 def test_stats_text_and_json(tmp_path: Path, capsys):

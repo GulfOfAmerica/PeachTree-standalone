@@ -4,6 +4,8 @@ All notable changes to PeachTree-standalone are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
 ### Added
 - `peachtree import --skip-duplicates` skips history commands that are already recorded in the database, and repeats within the same import. With `--json` the output adds `"skip_duplicates": true`. Without the flag, import behaves as before.
 - Tests for BOM handling, zsh extended history, duplicate skipping, directory history paths, and non-UTF-8 config files.

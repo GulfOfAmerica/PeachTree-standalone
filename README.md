@@ -52,7 +52,7 @@ peachtree generate "docker ps -a | grep Up" --frequency 5 --output-dir ~/.peacht
 Other commands:
 
 ```bash
-# Show the CLI version (matches the v0.4.0 release)
+# Show the CLI version (matches the v0.5.0 release)
 peachtree --version
 
 # Summary statistics for recorded commands
